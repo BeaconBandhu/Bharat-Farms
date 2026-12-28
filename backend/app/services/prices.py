@@ -36,6 +36,15 @@ STALE_AFTER = timedelta(hours=6)
 # (they hang until timeout), so always identify the app.
 _HEADERS = {"User-Agent": "BharatFarms/1.0"}
 
+# Common Agmarknet commodities, for the search box before the DB warms up.
+COMMON_COMMODITIES = [
+    "Wheat", "Rice", "Paddy", "Maize", "Bajra", "Jowar", "Barley",
+    "Soybean", "Groundnut", "Mustard", "Sunflower", "Cotton",
+    "Onion", "Potato", "Tomato", "Garlic", "Ginger", "Green Chilli",
+    "Gram", "Tur", "Moong", "Urad", "Masur", "Ragi", "Jute",
+    "Sugarcane", "Turmeric", "Coriander", "Cumin", "Banana", "Apple",
+]
+
 # Our crop name -> Agmarknet's exact spelling (filters need an exact match).
 _OFFICIAL = {
     "Paddy": "Paddy(Common)",

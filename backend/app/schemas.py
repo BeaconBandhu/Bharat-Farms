@@ -93,7 +93,13 @@ class NewsOut(BaseModel):
 
 
 # --- voice ---
+class ChatTurn(BaseModel):
+    who: str = Field(max_length=10)  # "farmer" or "assistant"
+    text: str = Field(max_length=4000)
+
+
 class AssistantRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
+    history: list[ChatTurn] = Field(default=[], max_length=6)
     language: str = "hi"
     plot_id: int | None = None

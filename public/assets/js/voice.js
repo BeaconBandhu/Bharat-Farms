@@ -168,6 +168,8 @@
       return d;
     }
 
+    var talk = []; // recent turns, so follow-up questions make sense
+
     async function ask(text) {
       text = text.trim();
       if (!text) return;
@@ -176,10 +178,11 @@
       var wait = say("Thinking…");
       try {
         var r = await BF.api.post("/api/voice/assistant", {
-          message: text, language: lang.value, plot_id: BF.currentPlotId || null,
+          message: text, language: lang.value, plot_id: BF.currentPlotId || null, history: talk,
         });
         wait.textContent = r.reply;
-        BF.speak(r.reply, lang.value, true);
+        talk = talk.concat({ who: "farmer", text: text }, { who: "assistant", text: r.reply.slice(0, 4000) }).slice(-6);
+        BF.speak(r.reply, r.language, true);
       } catch (e) {
         wait.textContent = e.status === 503
           ? "The assistant is not switched on for this site yet. Prices, weather, news and field reports all work without it."

@@ -14,16 +14,6 @@ from ..services import prices as price_svc
 
 router = APIRouter(prefix="/api", tags=["prices"])
 
-# Common Agmarknet commodities, for the search box before the DB warms up.
-COMMON_COMMODITIES = [
-    "Wheat", "Rice", "Paddy", "Maize", "Bajra", "Jowar", "Barley",
-    "Soybean", "Groundnut", "Mustard", "Sunflower", "Cotton",
-    "Onion", "Potato", "Tomato", "Garlic", "Ginger", "Green Chilli",
-    "Gram", "Tur", "Moong", "Urad", "Masur", "Ragi", "Jute",
-    "Sugarcane", "Turmeric", "Coriander", "Cumin", "Banana", "Apple",
-]
-
-
 @router.get("/prices")
 async def get_price(
     commodity: str = Query(..., min_length=2),
@@ -64,7 +54,7 @@ def list_commodities(
     known = session.exec(
         select(CropPriceSnapshot.commodity).distinct()
     ).all()
-    merged = sorted({*COMMON_COMMODITIES, *known})
+    merged = sorted({*price_svc.COMMON_COMMODITIES, *known})
     if q:
         ql = q.lower()
         merged = [c for c in merged if ql in c.lower()]

@@ -256,6 +256,25 @@ def test_photo_diagnosis_and_assistant(client, fake_openai):
     assert r.json()["reply"] == "answer"
 
 
+def test_assistant_looks_up_the_crop_it_is_asked_about(client, monkeypatch):
+    prompts, fetched = [], []
+
+    async def fresh(_s, crop, state):
+        fetched.append((crop, state))
+
+    monkeypatch.setattr(openai_client, "chat_json", lambda *a, **k: {
+        "price_crops": ["Askcrop"], "state": "Punjab", "language": "hi"})
+    monkeypatch.setattr(openai_client, "chat", lambda p, **k: prompts.append((p, k["system"])) or "ok")
+    monkeypatch.setattr(prices, "ensure_fresh", fresh)
+    with Session(engine) as s:
+        prices.upsert_snapshots(s, [_row("Askcrop", "M", TODAY, 3750)])
+    r = client.post("/api/voice/assistant", json={
+        "message": "bhav?", "language": "en", "history": [{"who": "farmer", "text": "earlier words"}]})
+    assert r.json()["language"] == "hi" and "Answer in Hindi" in prompts[0][1]
+    assert fetched == [("Askcrop", None), ("Askcrop", "Punjab")]
+    assert "Rs 3750 per quintal" in prompts[0][0] and "earlier words" in prompts[0][0]
+
+
 def test_ai_failures_are_friendly_and_fall_back(client, fake_openai):
     r = client.post("/api/voice/assistant", json={"message": "quota"})
     assert r.status_code == 502 and "secret" not in r.text and "busy or out of credit" in r.text
