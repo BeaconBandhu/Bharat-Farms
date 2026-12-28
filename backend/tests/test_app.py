@@ -235,6 +235,26 @@ def test_plot_lifecycle_and_ownership(client, monkeypatch):
     assert client.get("/api/plots", headers=me).json() == []
 
 
+def test_two_first_requests_from_one_new_visitor():
+    from app.deps import get_device
+    from app.models import Device
+
+    class Late(Session):
+        """Looks the visitor up just before another request registers them."""
+        looked = False
+
+        def get(self, *args, **kwargs):
+            if not self.looked:
+                self.looked = True
+                with Session(engine) as other:
+                    get_device("newcomer", other)
+                return None
+            return super().get(*args, **kwargs)
+
+    with Late(engine) as s:
+        assert get_device("newcomer", s).id == "newcomer"
+
+
 def test_ai_routes_explain_missing_key(client):
     assert client.post("/api/voice/assistant", json={"message": "hi"}).status_code == 503
 
