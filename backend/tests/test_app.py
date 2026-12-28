@@ -80,6 +80,18 @@ def test_price_fetch_identifies_app_and_uses_official_names(monkeypatch):
     assert seen[0].url.params["filters[State]"] == "Chattisgarh"
 
 
+def test_state_lookups_do_not_pass_as_all_india():
+    old = TODAY - timedelta(days=3)
+    states = ["Punjab", "Bihar", "Gujarat", "Kerala", "Assam", "Odisha"]
+    with Session(engine) as s:
+        prices.upsert_snapshots(s, [_row("Widecrop", "Solo", TODAY, 900)])
+        assert prices.is_stale(s, "Widecrop", None) and not prices.is_stale(s, "Widecrop", "Punjab")
+        prices.upsert_snapshots(s, [_row("Widecrop", f"M{x}", old, 100, x) for x in states])
+        assert not prices.is_stale(s, "Widecrop", None)
+        quote = prices.get_quote(s, "Widecrop", None)
+        assert (quote["arrival_date"], quote["modal_price"]) == (old, 100)
+
+
 def test_slow_history_does_not_hold_up_the_page(monkeypatch):
     async def fetch(_c, crop, _state, _limit, on=None):
         if on:
@@ -135,6 +147,23 @@ def test_single_cloudy_reading_is_dropped():
     values = [0.8, 0.25, 0.17, 0.17, 0.56, 0.04, 0.72]
     kept = satellite._drop_cloud_dips([{"ndvi": v} for v in values])
     assert [p["ndvi"] for p in kept] == [0.8, 0.25, 0.17, 0.17, 0.56, 0.72]
+
+
+def test_backup_readings_keep_the_clearest_day_each_month():
+    from app.services.analysis_runner import _monthly_best
+    days = [("2026-01-02", 0.01), ("2026-01-20", 0.4), ("2026-02-03", 0.5), ("2026-02-09", -0.02)]
+    assert [p["ndvi"] for p in _monthly_best([{"date": d, "ndvi": v} for d, v in days])] == [0.4, 0.5]
+
+
+def test_news_retries_when_google_is_busy(monkeypatch):
+    from app.services import news_feed
+    codes = [429, 200]
+    rss = b"<rss><channel><item><title>A &amp;nbsp; B</title><link>http://x</link></item></channel></rss>"
+    real, real_sleep = httpx.AsyncClient, asyncio.sleep
+    transport = httpx.MockTransport(lambda _r: httpx.Response(codes.pop(0), content=rss))
+    monkeypatch.setattr(news_feed.httpx, "AsyncClient", lambda **kw: real(transport=transport, **kw))
+    monkeypatch.setattr(news_feed.asyncio, "sleep", lambda _s: real_sleep(0))
+    assert asyncio.run(news_feed.fetch_feed("Wheat", None))[0]["title"] == "A B"
 
 
 # --- config / advice / recommend -------------------------------------------

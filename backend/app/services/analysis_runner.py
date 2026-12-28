@@ -43,6 +43,16 @@ def get_or_create_analysis(session: Session, plot_id: int) -> PlotAnalysis:
     return analysis
 
 
+def _monthly_best(series: list[dict]) -> list[dict]:
+    """Highest reading per month: cloud only ever lowers NDVI."""
+    best: dict[str, dict] = {}
+    for point in series:
+        month = point["date"][:7]
+        if month not in best or point["ndvi"] > best[month]["ndvi"]:
+            best[month] = point
+    return [best[m] for m in sorted(best)]
+
+
 async def _field_conditions(session: Session, plot: Plot) -> tuple[list[dict], dict, dict]:
     """(NDVI history, soil, accumulated weather) for the plot."""
     ndvi: list[dict] = []
@@ -96,13 +106,13 @@ async def run_analysis(plot_id: int) -> None:
                 run_in_threadpool(satellite.plot_imagery, geometry, bbox, ndvi_bbox=stats["bbox"]),
             )
 
-            # Prefer Agromonitoring's cloud-screened per-polygon NDVI when we have it.
-            if len(agro_ndvi) >= 4:
-                ndvi_series = agro_ndvi
+            # Agromonitoring's history includes cloudy passes and its cloud figure
+            # does not identify them, so it only stands in when ours is too thin.
+            ndvi_series = imagery["ndvi_series"]
+            ndvi_source = "planetary-computer" if ndvi_series else ""
+            if len(ndvi_series) < 4 and len(agro_ndvi) >= 4:
+                ndvi_series = _monthly_best(agro_ndvi)
                 ndvi_source = "agromonitoring"
-            else:
-                ndvi_series = imagery["ndvi_series"]
-                ndvi_source = "planetary-computer" if ndvi_series else ""
 
             crop_info = await run_in_threadpool(
                 crop_history.infer_crops,
@@ -125,6 +135,13 @@ async def run_analysis(plot_id: int) -> None:
                 crop = entry["crop"]
                 history = prices.get_history(session, crop, plot.state, days=150)
                 quote = prices.get_quote(session, crop, plot.state)
+                if quote is None and crop == "Rice":
+                    # Farmers sell paddy; many states report no milled rice price.
+                    await prices.ensure_history(session, "Paddy", plot.state)
+                    quote = prices.get_quote(session, "Paddy", plot.state)
+                    if quote:
+                        crop = "Paddy"
+                        history = prices.get_history(session, crop, plot.state, days=150)
                 outlook.append(
                     {
                         "crop": crop,

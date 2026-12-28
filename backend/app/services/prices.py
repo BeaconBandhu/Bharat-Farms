@@ -274,6 +274,16 @@ def _latest_fetch(session: Session, commodity: str, state: str | None) -> dateti
 
 
 def is_stale(session: Session, commodity: str, state: str | None) -> bool:
+    if not state:
+        # Lookups for single states also store rows, so recent rows only count as
+        # an all-India fetch when they come from several states.
+        states = session.exec(
+            select(CropPriceSnapshot.state).distinct().where(
+                func.lower(CropPriceSnapshot.commodity) == commodity.lower(),
+                CropPriceSnapshot.fetched_at >= _now() - STALE_AFTER,
+            )
+        ).all()
+        return len(states) < 5
     last = _latest_fetch(session, commodity, state)
     if last is None:
         return True
@@ -331,10 +341,11 @@ def _by_date(rows: list[CropPriceSnapshot], state: str | None) -> dict[date, lis
     for r in rows:
         days.setdefault(r.arrival_date, []).append(r)
     if not state:
-        # An all-India figure from a single state would be misleading; drop those
-        # days whenever broader ones exist.
-        broad = {d: v for d, v in days.items() if len({r.state for r in v}) > 1}
-        days = broad or days
+        # An all-India figure from one or two states would be misleading, so keep
+        # only days with at least half the coverage of the best day.
+        spread = {d: len({r.state for r in v}) for d, v in days.items()}
+        most = max(spread.values(), default=0)
+        days = {d: v for d, v in days.items() if spread[d] * 2 >= most}
     return days
 
 

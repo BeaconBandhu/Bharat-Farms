@@ -1,6 +1,7 @@
 """Daily regional crop news via Google News RSS + OpenAI impact labelling."""
 from __future__ import annotations
 
+import asyncio
 import html
 import re
 from datetime import datetime, timezone
@@ -44,7 +45,12 @@ async def fetch_feed(crop: str, state: str | None, limit: int = 12) -> list[dict
     }
     headers = {"User-Agent": "Mozilla/5.0 (compatible; BharatFarms/1.0)"}
     async with httpx.AsyncClient(timeout=_settings.request_timeout_seconds, headers=headers) as client:
-        resp = await client.get(GOOGLE_NEWS_RSS, params=params)
+        for wait in (1, 2.5, None):
+            resp = await client.get(GOOGLE_NEWS_RSS, params=params)
+            # Hosted servers share addresses, so Google sometimes answers "too many".
+            if wait is None or resp.status_code not in (429, 500, 502, 503):
+                break
+            await asyncio.sleep(wait)
         resp.raise_for_status()
         body = resp.content
 

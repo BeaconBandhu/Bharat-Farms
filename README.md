@@ -6,7 +6,7 @@ Lock a field on the map and Bharat Farms:
 
 1. **Pulls its satellite history** — Sentinel-2 true-colour thumbnails + an NDVI
    time-series for the exact polygon (Microsoft Planetary Computer, free, no
-   signup; Agromonitoring's per-polygon NDVI stats when `AGRO_API_KEY` is set),
+   signup; Agromonitoring's as a backup when `AGRO_API_KEY` is set),
    plus current soil moisture / temperature and accumulated rainfall & GDD.
 2. **Infers the crops usually grown there** — from the NDVI seasonal pattern +
    regional cropping priors, sharpened by OpenAI when a key is set.
@@ -49,7 +49,7 @@ render.yaml  One Render web service (disk-backed SQLite + in-process scheduler)
 | Accounts | None — a browser `localStorage` device id keys plots & watchlist |
 | Vision / speech to text | OpenAI API (`OPENAI_*` models, all configurable) |
 | Plot imagery | Sentinel-2 L2A via Microsoft Planetary Computer (free, no signup) |
-| Plot NDVI stats / soil / accumulated rain | Agromonitoring (`AGRO_API_KEY`) — preferred for NDVI; PC used as fallback |
+| Plot NDVI stats / soil / accumulated rain | Agromonitoring (`AGRO_API_KEY`) for soil and rain; its NDVI only backs up Planetary Computer |
 | Mandi prices | data.gov.in / Agmarknet resource `35985678-0d79-46b4-9ed6-6f13308a1d24` |
 | Reverse geocoding | BigDataCloud (no key) → Nominatim fallback |
 | News | Google News RSS (no key) + OpenAI impact labelling |
@@ -93,7 +93,7 @@ Open <http://127.0.0.1:8000>.
 | `OPENAI_API_KEY` | <https://platform.openai.com/api-keys> | plant check, assistant, speech to text in every browser, AI crop reading, news labels |
 | `DATA_GOV_IN_API_KEY` | <https://www.data.gov.in> → My Account | day-on-day change, 13-week trends and price outlook; the shared sample key is rate-limited to 10 rows |
 | `OPENWEATHER_API_KEY` | <https://openweathermap.org/api> | OpenWeather forecasts (Open-Meteo is used without it) |
-| `AGRO_API_KEY` | <https://agromonitoring.com> | cloud-screened NDVI and soil per field (Open-Meteo soil and rain are used without it) |
+| `AGRO_API_KEY` | <https://agromonitoring.com> | measured soil and rain per field, backup NDVI (Open-Meteo soil and rain are used without it) |
 | `CRON_SECRET` | any long random string | restricts the daily refresh to Vercel's scheduler |
 
 `OPENAI_VISION_MODEL`, `OPENAI_CHAT_MODEL` and `OPENAI_STT_MODEL` can be overridden.
