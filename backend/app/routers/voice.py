@@ -1,19 +1,21 @@
-"""Voice: OpenAI speech-to-text, text-to-speech, and a small text assistant.
+"""Voice: OpenAI speech-to-text and a small text assistant.
+
+Reading answers aloud happens in the browser: OpenAI retires every
+/v1/audio/speech model on 2027-01-06, and device voices are free.
 
 Covers the major Indian languages via ISO-639-1 codes.
 """
 from __future__ import annotations
 
-import io
+import re
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select
 
 from ..deps import get_device, get_session
-from ..models import Device, NewsItem, Plot, WatchlistItem
-from ..schemas import AssistantRequest, TTSRequest
+from ..models import Device, NewsItem, Plot, PlotAnalysis, WatchlistItem
+from ..schemas import AssistantRequest
 from ..services import openai_client, prices as price_svc
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
@@ -43,26 +45,8 @@ async def speech_to_text(
     except openai_client.OpenAIUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(502, f"Transcription failed: {exc}") from exc
+        raise HTTPException(502, openai_client.friendly_error(exc)) from exc
     return {"text": text, "language": language}
-
-
-@router.post("/tts")
-async def text_to_speech(payload: TTSRequest):
-    lang = openai_client.language_name(payload.language)
-    instructions = (
-        f"Speak in {lang}. Use a clear, friendly tone suitable for a farmer. "
-        "Read numbers and prices naturally."
-    )
-    try:
-        audio = await run_in_threadpool(
-            openai_client.synthesize, payload.text, payload.voice, instructions
-        )
-    except openai_client.OpenAIUnavailable as exc:
-        raise HTTPException(503, str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(502, f"Speech synthesis failed: {exc}") from exc
-    return StreamingResponse(io.BytesIO(audio), media_type="audio/mpeg")
 
 
 @router.post("/assistant")
@@ -75,8 +59,10 @@ async def assistant(
     lang = openai_client.language_name(payload.language)
     system = (
         f"You are Bharat Farms, a helpful assistant for Indian farmers. "
-        f"Answer in {lang}. Be concise and practical. Use ONLY the data provided "
-        f"as context; if it is missing, say so plainly."
+        f"Answer in {lang}. Be concise and practical. For prices, news and "
+        f"facts about the farmer's own field use ONLY the context below, and say so plainly "
+        f"when it is missing. For general farming questions use sound Indian agronomy. "
+        f"Never invent prices. Plain text only, no Markdown. Suggest the local Krishi Vigyan Kendra for risky decisions."
     )
     prompt = f"Context:\n{context}\n\nFarmer's question: {payload.message}"
     try:
@@ -84,20 +70,28 @@ async def assistant(
     except openai_client.OpenAIUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(502, f"Assistant failed: {exc}") from exc
+        raise HTTPException(502, openai_client.friendly_error(exc)) from exc
+    # The reply is shown as is and read aloud, so stray Markdown marks must go.
+    reply = re.sub(r"\*\*|__|`|^#+ *", "", reply, flags=re.M)
     return {"reply": reply, "language": payload.language}
 
 
 def _build_context(session: Session, device_id: str, plot_id: int | None) -> str:
     lines: list[str] = []
 
+    stmt = select(Plot).where(Plot.device_id == device_id)
     if plot_id:
-        plot = session.get(Plot, plot_id)
-        if plot and plot.device_id == device_id:
-            lines.append(
-                f"Plot '{plot.name}': {plot.area_hectares:.2f} ha in "
-                f"{plot.district or '?'}, {plot.state or '?'}."
-            )
+        stmt = stmt.where(Plot.id == plot_id)
+    for plot in session.exec(stmt.order_by(Plot.locked_at.desc()).limit(3)).all():
+        analysis = session.exec(
+            select(PlotAnalysis).where(PlotAnalysis.plot_id == plot.id)
+        ).first()
+        crops = ", ".join(c.get("crop", "") for c in (analysis.inferred_crops if analysis else []))
+        lines.append(
+            f"Plot '{plot.name}': {plot.area_hectares:.2f} ha in "
+            f"{plot.district or '?'}, {plot.state or '?'}."
+            + (f" Likely crops: {crops}." if crops else "")
+        )
 
     watches = session.exec(
         select(WatchlistItem).where(WatchlistItem.device_id == device_id)

@@ -8,6 +8,7 @@ from ..services import openai_client
 
 router = APIRouter(prefix="/api/health", tags=["crop-health"])
 
+# Vercel rejects request bodies over 4.5 MB; the page shrinks photos before upload.
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 ALLOWED_MIME = {"image/jpeg", "image/png", "image/webp"}
 
@@ -31,7 +32,7 @@ async def diagnose(
     crop_hint = f" The crop is {crop}." if crop.strip() else ""
     system = (
         "You are a plant pathologist helping Indian smallholder farmers. "
-        f"Answer in {lang}, in short labelled sections."
+        f"Answer in {lang}, in short labelled sections. Plain text only, no Markdown."
     )
     prompt = (
         f"Examine this crop photo.{crop_hint} Identify the crop if you can, then the "
@@ -46,6 +47,6 @@ async def diagnose(
     except openai_client.OpenAIUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(502, f"Diagnosis failed: {exc}") from exc
+        raise HTTPException(502, openai_client.friendly_error(exc)) from exc
 
     return {"diagnosis": result, "language": language}

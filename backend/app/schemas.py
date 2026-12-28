@@ -53,6 +53,7 @@ class PriceQuote(BaseModel):
     min_price: float | None
     max_price: float | None
     arrival_date: date
+    prev_date: date | None = None
     prev_modal_price: float | None = None
     change_abs: float | None = None
     change_pct: float | None = None
@@ -92,12 +93,6 @@ class NewsOut(BaseModel):
 
 
 # --- voice ---
-class TTSRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=4000)
-    language: str = "hi"
-    voice: str | None = None
-
-
 class AssistantRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     language: str = "hi"

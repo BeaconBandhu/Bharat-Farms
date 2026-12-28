@@ -31,15 +31,11 @@ services:
       - key: ENABLE_SCHEDULER
         value: "true"
       - key: OPENAI_STT_MODEL
-        value: gpt-4o-transcribe
-      - key: OPENAI_TTS_MODEL
-        value: gpt-4o-mini-tts
-      - key: OPENAI_TTS_VOICE
-        value: alloy
+        value: gpt-transcribe
       - key: OPENAI_VISION_MODEL
-        value: gpt-4.1
+        value: gpt-6-luna
       - key: OPENAI_CHAT_MODEL
-        value: gpt-4.1-mini
+        value: gpt-6-luna
       - key: NOMINATIM_USER_AGENT
         value: BharatFarms/1.0 (set-a-real-contact@example.com)
       - key: CORS_ALLOW_ORIGINS

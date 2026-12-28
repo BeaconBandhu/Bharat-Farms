@@ -1,97 +1,58 @@
-// Regional crop news feed with impact badges.
+// Crop news. Fetches by itself when nothing recent is stored.
 (function () {
-  var LABEL = {
-    positive: { text: "Good for you", cls: "success", box: "impact-positive" },
-    negative: { text: "Watch out", cls: "danger", box: "impact-negative" },
-    neutral: { text: "Neutral", cls: "secondary", box: "impact-neutral" },
-  };
+  var $ = function (x) { return document.getElementById(x); };
+  var TAG = { positive: ["good", "Good for farmers"], negative: ["bad", "Watch out"] };
+  var feed = $("feed"), crops = {};
+  BF.status.then(function (s) { $("impact-box").hidden = !s.openai; });
 
-  function esc(s) {
-    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
-    });
-  }
-
-  async function populateCropFilter() {
-    var sel = document.getElementById("f-crop");
-    var crops = {};
-    try {
-      var wl = await BF.api.get("/api/watchlist");
-      wl.forEach(function (w) { crops[w.commodity] = 1; });
-    } catch (e) {}
-    try {
-      var plots = await BF.api.get("/api/plots");
-      for (var i = 0; i < plots.length; i++) {
-        try {
-          var a = await BF.api.get("/api/plots/" + plots[i].id + "/analysis");
-          (a.inferred_crops || []).forEach(function (c) { crops[c.crop] = 1; });
-        } catch (e) {}
-      }
-    } catch (e) {}
-    Object.keys(crops).sort().forEach(function (c) {
-      var o = document.createElement("option");
-      o.value = o.textContent = c;
-      sel.appendChild(o);
+  function addCrops(items) {
+    items.forEach(function (n) {
+      if (crops[n.crop]) return;
+      crops[n.crop] = 1;
+      $("f-crop").add(new Option(n.crop, n.crop));
     });
   }
 
   async function load() {
-    var feed = document.getElementById("feed");
-    var crop = document.getElementById("f-crop").value;
-    var impact = document.getElementById("f-impact").value;
-    var qs = [];
-    if (crop) qs.push("crop=" + encodeURIComponent(crop));
-    if (impact) qs.push("impact=" + encodeURIComponent(impact));
-    feed.innerHTML = '<div class="col-12 text-muted small">Loading…</div>';
+    var qs = "?crop=" + encodeURIComponent($("f-crop").value) + "&impact=" + $("f-impact").value;
     try {
-      var items = await BF.api.get("/api/news" + (qs.length ? "?" + qs.join("&") : ""));
-      if (!items.length) {
-        feed.innerHTML =
-          '<div class="col-12 text-muted small">No stored news yet. Click <strong>Fetch latest</strong> ' +
-          "(needs a locked plot or a watchlist entry).</div>";
-        return;
-      }
-      feed.innerHTML = items
-        .map(function (n) {
-          var L = LABEL[n.impact] || LABEL.neutral;
-          return (
-            '<div class="col-md-6"><div class="bf-card p-3 h-100 ' + L.box + '">' +
-            '<div class="d-flex justify-content-between align-items-start gap-2">' +
-            '<a class="fw-semibold text-decoration-none" href="' + esc(n.url) + '" target="_blank" rel="noopener">' + esc(n.title) + "</a>" +
-            '<span class="badge bg-' + L.cls + ' flex-shrink-0">' + L.text + "</span></div>" +
-            '<div class="small text-muted mt-1">' + esc(n.source || "news") + " • " + esc(n.crop) +
-            (n.region_state ? " • " + esc(n.region_state) : "") +
-            (n.published_at ? " • " + new Date(n.published_at).toLocaleDateString() : "") + "</div>" +
-            (n.impact_reason ? '<div class="small mt-1"><em>' + esc(n.impact_reason) + "</em></div>" : "") +
-            "</div></div>"
-          );
-        })
-        .join("");
-    } catch (e) {
-      feed.innerHTML = '<div class="col-12 text-danger small">' + esc(e.message) + "</div>";
-    }
+      var items = await BF.api.get("/api/news" + qs);
+      addCrops(items);
+      feed.innerHTML = items.length ? '<ul class="rows">' + items.map(function (n) {
+        var t = TAG[n.impact];
+        // Google News titles end with " - Source"; the source is shown below.
+        var tail = " - " + n.source;
+        var title = n.source && n.title.slice(-tail.length) === tail ? n.title.slice(0, -tail.length) : n.title;
+        var url = /^https?:/.test(n.url) ? n.url : "#";
+        return '<li><a class="fs-5 fw-semibold text-decoration-none" target="_blank" rel="noopener" href="' + BF.esc(url) + '">' + BF.esc(title) + "</a> " +
+          (t ? '<span class="tag ' + t[0] + '">' + t[1] + "</span>" : "") +
+          '<br><span class="muted">' + BF.esc([n.crop, n.source, BF.fmt.day(n.published_at)].filter(Boolean).join(", ")) + "</span>" +
+          (n.impact_reason ? "<br>" + BF.esc(n.impact_reason) : "") + "</li>";
+      }).join("") + "</ul>" : '<p class="empty">No news matches this choice. Try All crops, or get the latest news.</p>';
+      return items;
+    } catch (e) { BF.fail(feed, e.message); return null; }
   }
 
-  document.getElementById("refresh").addEventListener("click", async function () {
-    this.disabled = true;
-    this.textContent = "Fetching…";
+  async function refresh() {
+    var b = $("refresh");
+    b.disabled = true;
+    BF.busy(feed, "Getting the latest news");
     try {
       var r = await BF.api.post("/api/news/refresh", {});
-      if (r.message) BF.toast(r.message, "info");
-      else BF.toast(r.new_items + " new item(s) fetched.", "success");
+      if (r.targets.length && r.targets.every(function (t) { return t.error; })) BF.toast("The news service did not respond. Showing saved news.");
       await load();
-    } catch (e) {
-      BF.toast(e.message, "warning");
-    }
-    this.disabled = false;
-    this.textContent = "↻ Fetch latest";
-  });
+    } catch (e) { BF.fail(feed, e.message); }
+    b.disabled = false;
+  }
 
-  document.getElementById("f-crop").addEventListener("change", load);
-  document.getElementById("f-impact").addEventListener("change", load);
-
+  $("refresh").addEventListener("click", refresh);
+  $("f-crop").addEventListener("change", load);
+  $("f-impact").addEventListener("change", load);
+  BF.busy(feed, "Loading news");
   (async function () {
-    await populateCropFilter();
-    await load();
+    var items = await load();
+    if (!items) return;
+    var last = Number(BF.store.get("news_at")) || 0;
+    if (!items.length || Date.now() - last > 6 * 36e5) { BF.store.set("news_at", Date.now()); refresh(); }
   })();
 })();

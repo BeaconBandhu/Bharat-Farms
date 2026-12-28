@@ -15,7 +15,12 @@
       init.body = opts.form; // FormData - let the browser set the boundary
     }
 
-    var res = await fetch(path, init);
+    var res;
+    try {
+      res = await fetch(path, init);
+    } catch (e) {
+      throw new Error("No connection. Check your internet and try again.");
+    }
     var ct = res.headers.get("content-type") || "";
     var body;
     if (ct.indexOf("application/json") !== -1) body = await res.json().catch(function () { return null; });
@@ -24,10 +29,13 @@
 
     if (!res.ok) {
       var msg =
-        (body && body.detail) ||
-        (typeof body === "string" && body) ||
-        res.statusText ||
-        "HTTP " + res.status;
+        body && typeof body.detail === "string"
+          ? body.detail
+          : res.status === 413
+            ? "That file is too large. Choose one under 4 MB."
+            : res.status === 422
+              ? "Some details are missing or not valid. Check them and try again."
+              : "Something went wrong on our side. Try again in a minute.";
       var err = new Error(msg);
       err.status = res.status;
       err.body = body;
@@ -54,6 +62,11 @@
       if (n === null || n === undefined || isNaN(n)) return "—";
       return (n > 0 ? "+" : "") + Number(n).toFixed(1) + "%";
     },
+    day: function (iso) {
+      if (!iso) return "";
+      return new Date(iso.length === 10 ? iso + "T00:00:00" : iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+    },
+    area: function (ha) { return (ha * 2.47105).toFixed(1) + " acres (" + ha.toFixed(2) + " ha)"; },
     dir: function (n) {
       if (n === null || n === undefined || isNaN(n)) return "flat";
       return n > 0.5 ? "up" : n < -0.5 ? "down" : "flat";
@@ -64,15 +77,12 @@
     },
   };
 
-  BF.toast = function (message, kind) {
+  BF.toast = function (message) {
     var el = document.createElement("div");
-    el.className =
-      "position-fixed top-0 start-50 translate-middle-x mt-3 alert alert-" +
-      (kind || "info") +
-      " shadow";
-    el.style.zIndex = 2000;
+    el.className = "toast-bf";
+    el.setAttribute("role", "status");
     el.textContent = message;
     document.body.appendChild(el);
-    setTimeout(function () { el.remove(); }, 4000);
+    setTimeout(function () { el.remove(); }, 5000);
   };
 })();

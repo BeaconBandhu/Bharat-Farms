@@ -139,5 +139,6 @@ def delete_plot(
         select(PlotAnalysis).where(PlotAnalysis.plot_id == plot_id)
     ).all():
         session.delete(analysis)
+    session.flush()  # Postgres needs the report gone before the plot it references
     session.delete(plot)
     session.commit()

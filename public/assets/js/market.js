@@ -1,180 +1,113 @@
-// Stock-style crop market: ticker, watchlist table with sparklines, quote lookup.
+// Mandi prices: rate board, trend chart and followed crops.
 (function () {
-  var STATES = [
-    "Andhra Pradesh", "Assam", "Bihar", "Chhattisgarh", "Gujarat", "Haryana",
-    "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala", "Madhya Pradesh",
-    "Maharashtra", "Odisha", "Punjab", "Rajasthan", "Tamil Nadu", "Telangana",
-    "Uttar Pradesh", "Uttarakhand", "West Bengal",
-  ];
+  var $ = function (x) { return document.getElementById(x); };
+  var QUICK = ["Onion", "Tomato", "Potato", "Wheat", "Rice", "Cotton", "Soybean", "Maize", "Gram", "Mustard"];
+  var COLORS = ["#1b6b43", "#c26a00", "#2a62a8", "#8b3a78"], DASH = [[], [7, 4], [2, 3], [10, 3, 2, 3]];
+  var picked = BF.store.get("crops") || ["Onion", "Tomato", "Wheat"];
+  var known = [], chart = null, run = 0, state = $("state");
+  BF.fillStates(state, "All India");
 
-  function esc(s) {
-    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+  function chips() {
+    var all = QUICK.concat(picked.filter(function (c) { return QUICK.indexOf(c) < 0; }));
+    $("crops").innerHTML = all.map(function (c) {
+      return '<button type="button" class="chip" aria-pressed="' + (picked.indexOf(c) >= 0) + '">' + BF.esc(c) + "</button>";
+    }).join("");
+    $("crops").querySelectorAll("button").forEach(function (b) { b.addEventListener("click", function () { toggle(b.textContent); }); });
+  }
+  function toggle(c) {
+    var i = picked.indexOf(c);
+    if (i >= 0) picked.splice(i, 1);
+    else if (picked.length >= 4) { BF.toast("You can show 4 crops at once. Turn one off first."); return; }
+    else picked.push(c);
+    BF.store.set("crops", picked);
+    chips();
+    load();
+  }
+
+  async function load() {
+    var mine = ++run, where = state.value, crops = picked.slice();
+    var qs = where ? "&state=" + encodeURIComponent(where) : "";
+    $("board-title").textContent = "Latest rates, " + (where || "all India");
+    if (!crops.length) { $("board").innerHTML = "<p>Choose a crop to see its price.</p>"; draw([]); return; }
+    $("board").innerHTML = '<p class="busy" role="status">Getting prices from the mandis</p>';
+    var got = await Promise.all(crops.map(async function (c) {
+      try {
+        // The first call fetches from Agmarknet; the second reads what it stored.
+        var q = await BF.api.get("/api/prices?commodity=" + encodeURIComponent(c) + qs);
+        var h = q.available ? await BF.api.get("/api/prices/" + encodeURIComponent(c) + "/history?days=90" + qs) : [];
+        return { commodity: c, quote: q.available ? q : null, history: h };
+      } catch (e) { return { commodity: c, quote: null, history: [], error: e.message }; }
+    }));
+    if (mine !== run) return; // a newer choice replaced this one
+    got.forEach(function (g) { g.action = '<button class="btn btn-link" data-follow="' + BF.esc(g.commodity) + '">Follow</button>'; });
+    var failed = got.filter(function (g) { return g.error; })[0];
+    $("board").innerHTML = BF.boardRows(got) + (failed ? "<p class='mt-2 mb-0'>" + BF.esc(failed.error) + "</p>" : "") +
+      (got.some(function (g) { return !g.quote; }) && !failed ? "<p class='board-sub mt-2 mb-0'>Not every crop is sold in every state. Try All India for a crop with no recent price.</p>" : "");
+    $("board").querySelectorAll("[data-follow]").forEach(function (b) { b.addEventListener("click", function () { follow(b.dataset.follow, b); }); });
+    draw(got);
+  }
+
+  function draw(got) {
+    got = got.filter(function (g) { return g.history.length > 1; });
+    $("chart-box").hidden = !got.length;
+    $("chart-none").hidden = !!got.length;
+    $("chart-none").textContent = "There are not enough past prices to draw a trend for this choice.";
+    if (chart) { chart.destroy(); chart = null; }
+    if (!got.length) return;
+    // Real dates on the axis, so gaps between reports are drawn to scale.
+    var at = function (iso) { return new Date(iso + "T00:00:00").getTime(); };
+    var short = function (ms) { return new Date(ms).toLocaleDateString("en-IN", { day: "numeric", month: "short" }); };
+    chart = new Chart($("chart"), {
+      type: "line",
+      data: {
+        datasets: got.map(function (g, i) {
+          return { label: g.commodity, data: g.history.map(function (p) { return { x: at(p.arrival_date), y: p.modal_price }; }), borderColor: COLORS[i], backgroundColor: COLORS[i], borderDash: DASH[i], pointRadius: 3, tension: 0 };
+        }),
+      },
+      options: {
+        maintainAspectRatio: false, interaction: { mode: "nearest", intersect: false },
+        plugins: { legend: { position: "bottom", labels: { usePointStyle: true, pointStyle: "line" } }, tooltip: { callbacks: { title: function (t) { return short(t[0].parsed.x); } } } },
+        scales: { x: { type: "linear", grid: { display: false }, ticks: { stepSize: 14 * 864e5, maxRotation: 0, autoSkipPadding: 18, callback: short } }, y: { beginAtZero: true, title: { display: true, text: "₹ per quintal" } } },
+      },
     });
   }
 
-  ["w-state", "q-state"].forEach(function (idv) {
-    var sel = document.getElementById(idv);
-    STATES.forEach(function (s) {
-      var o = document.createElement("option");
-      o.value = o.textContent = s;
-      sel.appendChild(o);
-    });
-  });
-
-  async function loadCommodities() {
-    try {
-      var r = await BF.api.get("/api/commodities");
-      var dl = document.getElementById("commodity-list");
-      dl.innerHTML = r.commodities.map(function (c) { return "<option value='" + esc(c) + "'>"; }).join("");
-    } catch (e) {}
+  async function follow(crop, button) {
+    button.disabled = true;
+    try { await BF.api.post("/api/watchlist", { commodity: crop, state: state.value }); button.textContent = "Following"; watch(); }
+    catch (e) { BF.toast(e.message); button.disabled = false; }
   }
-
-  async function loadTicker() {
-    var t = document.getElementById("ticker");
+  async function watch() {
+    var el = $("watch");
     try {
-      var wl = await BF.api.get("/api/watchlist");
-      if (!wl.length) { t.innerHTML = '<span class="ticker-item text-muted">Watchlist empty — add a crop below</span>'; return; }
-      var items = wl.map(function (w) {
-        var q = w.quote;
-        if (!q) return '<span class="ticker-item">' + esc(w.commodity) + " —</span>";
-        var cls = BF.fmt.dir(q.change_pct);
-        return (
-          '<span class="ticker-item">' + esc(w.commodity).toUpperCase() + " " +
-          BF.fmt.inr(q.modal_price) + ' <span class="' + cls + '">' +
-          BF.fmt.arrow(q.change_pct) + " " + BF.fmt.pct(q.change_pct) + "</span></span>"
-        );
-      });
-      t.innerHTML = items.join("") + items.join("");
-    } catch (e) {
-      t.innerHTML = '<span class="ticker-item text-muted">Prices unavailable</span>';
-    }
-  }
-
-  async function loadWatchlist() {
-    var body = document.getElementById("wl-body");
-    try {
-      var wl = await BF.api.get("/api/watchlist");
-      if (!wl.length) { body.innerHTML = '<tr><td colspan="6" class="text-muted small">Nothing yet.</td></tr>'; return; }
-      body.innerHTML = wl
-        .map(function (w, i) {
-          var q = w.quote;
-          var chg = q && q.change_pct != null
-            ? '<span class="' + BF.fmt.dir(q.change_pct) + '">' + BF.fmt.arrow(q.change_pct) + " " + BF.fmt.pct(q.change_pct) + "</span>"
-            : "—";
-          return (
-            "<tr><td><strong>" + esc(w.commodity) + "</strong></td>" +
-            "<td class='small text-muted'>" + (esc(w.state) || "All India") + "</td>" +
-            "<td class='text-end'>" + (q ? BF.fmt.inr(q.modal_price) : "—") + "</td>" +
-            "<td class='text-end'>" + chg + "</td>" +
-            "<td style='width:160px'><canvas id='wl-spark-" + i + "' height='36'></canvas></td>" +
-            "<td class='text-end'><button class='btn btn-sm btn-outline-danger' data-del='" + w.id + "'>✕</button></td></tr>"
-          );
-        })
-        .join("");
-      wl.forEach(function (w, i) { spark("wl-spark-" + i, w.commodity, w.state); });
-      body.querySelectorAll("[data-del]").forEach(function (b) {
+      var items = await BF.api.get("/api/watchlist");
+      if (!items.length) { el.innerHTML = '<p class="empty">Press Follow next to a crop to keep it here. Your news and assistant answers will use these crops too.</p>'; return; }
+      el.innerHTML = '<div class="board">' + BF.boardRows(items.map(function (w) {
+        return { commodity: w.commodity, state: w.state || "All India", quote: w.quote, action: '<button class="btn btn-link" data-del="' + w.id + '">Stop following</button>' };
+      })) + "</div>";
+      el.querySelectorAll("[data-del]").forEach(function (b) {
         b.addEventListener("click", async function () {
-          await BF.api.del("/api/watchlist/" + b.dataset.del);
-          refreshAll();
+          try { await BF.api.del("/api/watchlist/" + b.dataset.del); watch(); } catch (e) { BF.toast(e.message); }
         });
       });
-    } catch (e) {
-      body.innerHTML = '<tr><td colspan="6" class="text-danger small">' + esc(e.message) + "</td></tr>";
-    }
+    } catch (e) { BF.fail(el, e.message); }
   }
 
-  async function spark(canvasId, commodity, state) {
-    try {
-      var st = state ? "&state=" + encodeURIComponent(state) : "";
-      var h = await BF.api.get("/api/prices/" + encodeURIComponent(commodity) + "/history?days=45" + st);
-      if (!h.length) return;
-      new Chart(document.getElementById(canvasId), {
-        type: "line",
-        data: { labels: h.map(function (p) { return p.arrival_date; }),
-          datasets: [{ data: h.map(function (p) { return p.modal_price; }), borderColor: "#1b7f4d", pointRadius: 0, tension: 0.3 }] },
-        options: { plugins: { legend: { display: false } }, scales: { x: { display: false }, y: { display: false } } },
-      });
-    } catch (e) {}
-  }
-
-  document.getElementById("w-add").addEventListener("click", async function () {
-    var c = document.getElementById("w-commodity").value.trim();
-    if (!c) return;
-    try {
-      await BF.api.post("/api/watchlist", { commodity: c, state: document.getElementById("w-state").value });
-      document.getElementById("w-commodity").value = "";
-      refreshAll();
-    } catch (e) { BF.toast(e.message, "danger"); }
+  $("add").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var typed = $("crop").value.trim().toLowerCase();
+    if (!typed) return;
+    var match = known.filter(function (c) { return c.toLowerCase() === typed; })[0];
+    if (!match) { BF.toast("Choose a crop from the list that appears as you type."); return; }
+    $("crop").value = "";
+    if (picked.indexOf(match) < 0) toggle(match);
   });
-
-  var qChart = null;
-  document.getElementById("q-go").addEventListener("click", async function () {
-    var c = document.getElementById("q-commodity").value.trim();
-    var s = document.getElementById("q-state").value;
-    var out = document.getElementById("q-result");
-    if (!c) return;
-    out.innerHTML = '<span class="text-muted small">Fetching…</span>';
-    try {
-      var q = await BF.api.get("/api/prices?commodity=" + encodeURIComponent(c) + (s ? "&state=" + encodeURIComponent(s) : ""));
-      var cls = BF.fmt.dir(q.change_pct);
-      out.innerHTML =
-        '<div class="quote-value">' + BF.fmt.inr(q.modal_price) + '<span class="fs-6 text-muted">/qtl</span> ' +
-        '<span class="' + cls + ' fs-6">' + BF.fmt.arrow(q.change_pct) + " " + BF.fmt.pct(q.change_pct) + "</span></div>" +
-        '<div class="small text-muted">' + esc(q.commodity) + " • " + (esc(q.state) || "All India") +
-        " • " + esc(q.market) + " • " + q.arrival_date + " • range " + BF.fmt.inr(q.min_price) + "–" + BF.fmt.inr(q.max_price) + "</div>";
-      var h = await BF.api.get("/api/prices/" + encodeURIComponent(c) + "/history?days=90" + (s ? "&state=" + encodeURIComponent(s) : ""));
-      if (qChart) qChart.destroy();
-      qChart = new Chart(document.getElementById("q-chart"), {
-        type: "line",
-        data: { labels: h.map(function (p) { return p.arrival_date; }),
-          datasets: [{ label: c, data: h.map(function (p) { return p.modal_price; }),
-            borderColor: "#1b7f4d", backgroundColor: "rgba(27,127,77,.12)", fill: true, pointRadius: 0, tension: 0.3 }] },
-        options: { plugins: { legend: { display: false } } },
-      });
-    } catch (e) {
-      out.innerHTML = '<span class="text-danger small">' + esc(e.message) + "</span>";
-    }
-  });
-
-  async function loadSuggestions() {
-    try {
-      var plots = await BF.api.get("/api/plots");
-      var pairs = [];
-      for (var i = 0; i < plots.length; i++) {
-        try {
-          var a = await BF.api.get("/api/plots/" + plots[i].id + "/analysis");
-          (a.inferred_crops || []).forEach(function (c) {
-            pairs.push({ crop: c.crop, state: plots[i].state || "" });
-          });
-        } catch (e) {}
-      }
-      if (!pairs.length) return;
-      var seen = {};
-      var html = pairs
-        .filter(function (p) { var k = p.crop + "|" + p.state; if (seen[k]) return false; seen[k] = 1; return true; })
-        .slice(0, 8)
-        .map(function (p) {
-          return '<button class="btn btn-sm btn-light border me-1 mb-1" data-crop="' + esc(p.crop) + '" data-state="' + esc(p.state) + '">+ ' + esc(p.crop) + "</button>";
-        })
-        .join("");
-      var box = document.getElementById("w-suggest");
-      box.innerHTML = '<div class="text-muted mb-1">From your plots:</div>' + html;
-      box.querySelectorAll("[data-crop]").forEach(function (b) {
-        b.addEventListener("click", async function () {
-          await BF.api.post("/api/watchlist", { commodity: b.dataset.crop, state: b.dataset.state });
-          refreshAll();
-        });
-      });
-    } catch (e) {}
-  }
-
-  function refreshAll() {
-    loadTicker();
-    loadWatchlist();
-    loadSuggestions();
-  }
-
-  loadCommodities();
-  refreshAll();
+  state.addEventListener("change", load);
+  BF.api.get("/api/commodities").then(function (r) {
+    known = r.commodities;
+    $("all-crops").innerHTML = known.map(function (c) { return '<option value="' + BF.esc(c) + '">'; }).join("");
+  }).catch(function () {});
+  chips();
+  load();
+  watch();
 })();

@@ -1,119 +1,91 @@
-// Plot mapping + lock (Leaflet + Leaflet-Geoman).
+// Draw a field on satellite imagery and save it (Leaflet + Geoman).
 (function () {
-  var map = L.map("map").setView([22.0, 79.0], 5);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: "&copy; OpenStreetMap contributors",
+  var map = L.map("map").setView([22, 79], 5);
+  var photo = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+    maxZoom: 19, maxNativeZoom: 17, attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics",
   }).addTo(map);
+  var names = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", {
+    maxZoom: 19, maxNativeZoom: 16,
+  }).addTo(map);
+  var street = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" });
+  L.control.layers({ "Satellite": photo, "Street map": street }, { "Place names": names }).addTo(map);
+  L.control.scale({ imperial: false }).addTo(map);
 
-  if (navigator.geolocation) {
-    navigator.geolocation.getCurrentPosition(function (pos) {
-      map.setView([pos.coords.latitude, pos.coords.longitude], 15);
+  var HELP = "Press Start drawing, then tap each corner of your field. Tap the first corner again to finish.";
+  var drawn = null, saved = L.featureGroup().addTo(map);
+  var lockBtn = document.getElementById("lock-btn"), drawBtn = document.getElementById("draw");
+  var meta = document.getElementById("plot-meta"), list = document.getElementById("plot-list");
+  var look = { color: "#f6c42c", weight: 3, fillOpacity: 0.2 };
+
+  BF.placeFinder(function (lat, lon) { map.setView([lat, lon], 16); });
+
+  function hectares(pts) {
+    var R = 6378137, rad = Math.PI / 180, sum = 0;
+    pts.forEach(function (a, i) {
+      var b = pts[(i + 1) % pts.length];
+      sum += (b.lng - a.lng) * rad * (2 + Math.sin(a.lat * rad) + Math.sin(b.lat * rad));
     });
+    return Math.abs((sum * R * R) / 2) / 10000;
   }
-
-  map.pm.addControls({
-    position: "topleft",
-    drawCircle: false,
-    drawCircleMarker: false,
-    drawMarker: false,
-    drawPolyline: false,
-    drawText: false,
-    cutPolygon: false,
-    rotateMode: false,
-  });
-  map.pm.setGlobalOptions({ snappable: true });
-
-  var drawn = null;
-  var lockBtn = document.getElementById("lock-btn");
-  var meta = document.getElementById("plot-meta");
-
-  function ringAreaHa(latlngs) {
-    // Spherical polygon area (Shoelace on an equirectangular projection near centroid).
-    var R = 6378137;
-    var area = 0;
-    for (var i = 0; i < latlngs.length; i++) {
-      var a = latlngs[i];
-      var b = latlngs[(i + 1) % latlngs.length];
-      area +=
-        ((b.lng - a.lng) * Math.PI) / 180 *
-        (2 + Math.sin((a.lat * Math.PI) / 180) + Math.sin((b.lat * Math.PI) / 180));
-    }
-    return Math.abs((area * R * R) / 2) / 10000;
-  }
-
-  function setDrawn(layer) {
-    if (drawn && drawn !== layer) map.removeLayer(drawn);
-    drawn = layer;
-    var ll = layer.getLatLngs()[0];
-    meta.textContent = "≈ " + ringAreaHa(ll).toFixed(2) + " ha, " + ll.length + " points";
+  function measure() {
+    meta.textContent = "About " + BF.fmt.area(hectares(drawn.getLatLngs()[0])) + ". Drag the corners to adjust.";
     lockBtn.disabled = false;
   }
 
-  map.on("pm:create", function (e) {
-    if (e.shape !== "Polygon") return;
-    setDrawn(e.layer);
-    e.layer.on("pm:edit", function (ev) { setDrawn(ev.target); });
+  drawBtn.addEventListener("click", function () {
+    if (map.pm.globalDrawModeEnabled()) { map.pm.disableDraw(); return; }
+    if (drawn) { map.removeLayer(drawn); drawn = null; lockBtn.disabled = true; }
+    if (map.getZoom() < 14) BF.toast("Zoom in until you can see your field, then tap its corners.");
+    meta.textContent = HELP;
+    map.pm.enableDraw("Polygon", { snappable: false, pathOptions: look, templineStyle: look, hintlineStyle: look, tooltips: false });
   });
-  map.on("pm:remove", function () {
-    drawn = null;
-    lockBtn.disabled = true;
-    meta.textContent = "Draw a polygon to begin.";
+  map.on("pm:globaldrawmodetoggled", function (e) {
+    drawBtn.textContent = e.enabled ? "Cancel drawing" : drawn ? "Draw again" : "Start drawing";
+  });
+  map.on("pm:create", function (e) {
+    drawn = e.layer;
+    drawBtn.textContent = "Draw again";
+    drawn.pm.enable({ allowSelfIntersection: false });
+    drawn.on("pm:edit", measure);
+    measure();
   });
 
   lockBtn.addEventListener("click", async function () {
     if (!drawn) return;
     lockBtn.disabled = true;
-    lockBtn.textContent = "Locking…";
+    lockBtn.textContent = "Saving";
     try {
-      var res = await BF.api.post("/api/plots", {
-        name: document.getElementById("plot-name").value || "My plot",
-        geojson: drawn.toGeoJSON(),
+      var r = await BF.api.post("/api/plots", {
+        name: document.getElementById("plot-name").value || "My field", geojson: drawn.toGeoJSON(),
       });
-      location.href = "plot.html?id=" + res.id;
-    } catch (err) {
-      BF.toast("Could not lock plot: " + err.message, "danger");
+      location.href = "plot.html?id=" + r.id;
+    } catch (e) {
+      BF.toast(e.message);
       lockBtn.disabled = false;
-      lockBtn.textContent = "🔒 Lock plot";
+      lockBtn.textContent = "Save field and get report";
     }
   });
 
-  // Existing plots
-  (async function () {
-    var list = document.getElementById("plot-list");
+  async function load() {
     try {
       var plots = await BF.api.get("/api/plots");
-      if (!plots.length) {
-        list.textContent = "No plots yet.";
-        return;
-      }
-      var group = L.featureGroup().addTo(map);
-      list.innerHTML = "";
+      saved.clearLayers();
+      list.innerHTML = plots.length ? '<ul class="rows"></ul>' : "No fields saved yet.";
       plots.forEach(function (p) {
-        try {
-          var layer = L.geoJSON(p.geojson, {
-            pmIgnore: true,
-            style: { color: "#1b7f4d", weight: 2, fillOpacity: 0.15 },
-          });
-          layer.bindPopup(
-            "<strong>" + p.name + "</strong><br>" +
-            (p.district || "?") + ", " + (p.state || "?") + "<br>" +
-            '<a href="plot.html?id=' + p.id + '">Open report →</a>'
-          );
-          layer.addTo(group);
-        } catch (e) {}
-        var row = document.createElement("div");
-        row.className = "d-flex justify-content-between align-items-center py-1 border-bottom";
-        row.innerHTML =
-          '<a href="plot.html?id=' + p.id + '">' + p.name + "</a>" +
-          '<span class="badge bg-' +
-          (p.analysis_status === "ready" ? "success" : p.analysis_status === "error" ? "danger" : "secondary") +
-          '">' + p.analysis_status + "</span>";
-        list.appendChild(row);
+        L.geoJSON(p.geojson, { pmIgnore: true, style: { color: "#fff", weight: 2, fillOpacity: 0.15 } })
+          .bindPopup('<a href="plot.html?id=' + p.id + '">Open report for ' + BF.esc(p.name) + "</a>").addTo(saved);
+        var li = document.createElement("li");
+        li.innerHTML = '<a href="plot.html?id=' + p.id + '"><strong>' + BF.esc(p.name) + "</strong></a><br>" +
+          BF.esc([p.district, p.state].filter(Boolean).join(", ")) + "<br>" + BF.fmt.area(p.area_hectares) +
+          '<br><button class="btn btn-link p-0">Delete</button>';
+        li.querySelector("button").addEventListener("click", async function () {
+          if (!confirm("Delete " + p.name + " and its report?")) return;
+          try { await BF.api.del("/api/plots/" + p.id); load(); } catch (e) { BF.toast(e.message); }
+        });
+        list.firstChild.appendChild(li);
       });
-      if (group.getBounds().isValid()) map.fitBounds(group.getBounds().pad(0.3));
-    } catch (e) {
-      list.textContent = "Could not load plots.";
-    }
-  })();
+      if (plots.length) map.fitBounds(saved.getBounds().pad(0.4), { maxZoom: 16 });
+    } catch (e) { BF.fail(list, e.message); }
+  }
+  load();
 })();

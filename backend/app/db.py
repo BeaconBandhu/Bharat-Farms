@@ -1,4 +1,4 @@
-"""Database engine + session helpers (SQLite via SQLModel)."""
+"""Database engine + session helpers (SQLite locally, Postgres when hosted)."""
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -9,13 +9,17 @@ from .config import get_settings
 
 _settings = get_settings()
 
-_connect_args = (
-    {"check_same_thread": False, "timeout": 30}
-    if _settings.database_url.startswith("sqlite")
-    else {}
-)
+_url = _settings.sqlalchemy_url
+_is_sqlite = _url.startswith("sqlite")
 
-engine = create_engine(_settings.database_url, echo=False, connect_args=_connect_args)
+if _is_sqlite:
+    engine = create_engine(_url, connect_args={"check_same_thread": False, "timeout": 30})
+else:
+    # Serverless databases drop idle connections and sit behind a pooler that
+    # does not support prepared statements.
+    engine = create_engine(
+        _url, pool_pre_ping=True, pool_recycle=240, connect_args={"prepare_threshold": None}
+    )
 
 
 def init_db() -> None:
@@ -39,7 +43,8 @@ _ADDED_COLUMNS = {
 
 
 def _lightweight_migrate() -> None:
-    from sqlalchemy import text
+    if not _is_sqlite:
+        return  # hosted databases were always created with the full schema
 
     with engine.begin() as conn:
         for table, cols in _ADDED_COLUMNS.items():

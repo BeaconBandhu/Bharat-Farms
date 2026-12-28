@@ -19,7 +19,7 @@ Lock a field on the map and Bharat Farms:
    labelled *good for you / watch out / neutral* for grower income (Google News
    RSS + OpenAI classification).
 
-Plus voice in every major Indian language (OpenAI STT/TTS) and a photo-based
+Plus voice in every major Indian language (OpenAI speech to text, device voices for reading aloud) and a photo-based
 crop-health check (OpenAI vision).
 
 > This is a full rewrite. The old Dwani.ai Flask scripts and the static mockups
@@ -37,25 +37,23 @@ backend/     FastAPI (Python) — JSON API under /api/* + serves the frontend
     services/   openai_client, satellite, agro, crop_history, prices, forecast,
                 news_feed, geocode, region_priors, analysis_runner
     jobs/       daily_refresh  (prices + news; run by APScheduler or cron)
-public/      The original Bharat Farms site (farmersrights.org-derived theme,
-             rehosted), wired to the API. Bootstrap 5 + Leaflet + Chart.js,
-             vanilla JS, no build. New feature pages: map.html, plot.html, news.html
+public/      Static site. Bootstrap 5 + Leaflet + Chart.js, vanilla JS, no build
 render.yaml  One Render web service (disk-backed SQLite + in-process scheduler)
 ```
 
 | Concern | Choice |
 |---|---|
 | Backend | FastAPI + SQLModel (SQLite) |
-| Frontend | The pre-existing site files in `public/`, restored + API-wired (`index.html` + `market/weather/crop-health/speech_stt/smart-crop/revenue`); CoreTrek theme CSS/fonts rehosted from farmersrights.org into `public/css` `public/fonts`. The theme's CMS JS is *not* rehosted, so the header is a small custom bar. |
+| Frontend | Static pages in `public/`, Bootstrap 5 + `assets/css/app.css`; header, footer and shared helpers in `assets/js/app.js` |
 | New pages | `map.html` (draw/lock a plot), `plot.html` (satellite report), `news.html` |
 | Accounts | None — a browser `localStorage` device id keys plots & watchlist |
-| Vision / STT / TTS | OpenAI API (`OPENAI_*` models, all configurable) |
+| Vision / speech to text | OpenAI API (`OPENAI_*` models, all configurable) |
 | Plot imagery | Sentinel-2 L2A via Microsoft Planetary Computer (free, no signup) |
 | Plot NDVI stats / soil / accumulated rain | Agromonitoring (`AGRO_API_KEY`) — preferred for NDVI; PC used as fallback |
-| Mandi prices | data.gov.in / Agmarknet resource `9ef84268-d588-465a-a308-a864a43d0070` |
+| Mandi prices | data.gov.in / Agmarknet resource `35985678-0d79-46b4-9ed6-6f13308a1d24` |
 | Reverse geocoding | BigDataCloud (no key) → Nominatim fallback |
 | News | Google News RSS (no key) + OpenAI impact labelling |
-| Weather | OpenWeather (current + 5-day) |
+| Weather | OpenWeather, falling back to Open-Meteo (no key) |
 
 Every external dependency **degrades gracefully**: with no keys set the app still
 maps plots, shows satellite history + NDVI, infers crops from regional priors,
@@ -91,13 +89,23 @@ Open <http://127.0.0.1:8000>.
 
 | Env var | Get it from | Unlocks |
 |---|---|---|
-| `OPENAI_API_KEY` | <https://platform.openai.com/api-keys> | voice, photo diagnosis, AI crop inference, smart-crop recommendation, news impact labels |
-| `DATA_GOV_IN_API_KEY` | <https://data.gov.in> → profile → *Generate API key* | live mandi prices, price forecast |
-| `OPENWEATHER_API_KEY` | <https://openweathermap.org/api> (new keys take ~1–2 h to activate) | weather panel |
-| `AGRO_API_KEY` | <https://agromonitoring.com> dashboard (own key — an OpenWeather key is rejected) | per-plot NDVI stats, soil moisture/temperature, accumulated rainfall & GDD on the plot report |
+| `DATABASE_URL` | [Neon](https://vercel.com/marketplace/neon) (added for you when connected to the Vercel project) | saved fields and followed crops that last; without it Vercel forgets them |
+| `OPENAI_API_KEY` | <https://platform.openai.com/api-keys> | plant check, assistant, speech to text in every browser, AI crop reading, news labels |
+| `DATA_GOV_IN_API_KEY` | <https://www.data.gov.in> → My Account | day-on-day change, 13-week trends and price outlook; the shared sample key is rate-limited to 10 rows |
+| `OPENWEATHER_API_KEY` | <https://openweathermap.org/api> | OpenWeather forecasts (Open-Meteo is used without it) |
+| `AGRO_API_KEY` | <https://agromonitoring.com> | cloud-screened NDVI and soil per field (Open-Meteo soil and rain are used without it) |
+| `CRON_SECRET` | any long random string | restricts the daily refresh to Vercel's scheduler |
 
-`OPENAI_VISION_MODEL`, `OPENAI_STT_MODEL`, `OPENAI_TTS_MODEL`, `OPENAI_TTS_VOICE`,
-`OPENAI_CHAT_MODEL` are all overridable in `.env` as OpenAI's line-up changes.
+`OPENAI_VISION_MODEL`, `OPENAI_CHAT_MODEL` and `OPENAI_STT_MODEL` can be overridden.
+Reading aloud uses the device's own voices, so it needs no key.
+
+### Tests
+
+```bash
+cd backend
+.venv\Scripts\python -m pip install pytest
+.venv\Scripts\python -m pytest tests
+```
 
 ### Daily refresh
 

@@ -29,7 +29,8 @@ def forecast_price(points: list[dict], horizon_weeks: int = 6) -> dict:
     x, y, dates = _to_arrays(points)
     n = len(y)
 
-    if n < 4:
+    # Too few points, or nothing recent to project from.
+    if n < 6 or (date.today() - dates[-1]).days > 21:
         current = float(y[-1]) if n else None
         return {
             "method": "insufficient-data",
@@ -62,7 +63,8 @@ def forecast_price(points: list[dict], horizon_weeks: int = 6) -> dict:
 
     sigma = float(np.std(resid)) or max(1.0, 0.02 * float(y[-1]))
     current = float(y[-1])
-    projected_mid = float(base_pred)
+    # Six weeks ahead, a straight line can run away; keep it within +/-30%.
+    projected_mid = min(max(float(base_pred), current * 0.7), current * 1.3)
     change_pct = round((projected_mid - current) / current * 100, 1) if current else None
 
     if change_pct is None:
@@ -75,10 +77,10 @@ def forecast_price(points: list[dict], horizon_weeks: int = 6) -> dict:
         direction = "flat"
 
     span_days = (dates[-1] - dates[0]).days
-    if n >= 12 and span_days >= 60:
-        confidence = "medium"
-    elif n >= 20 and span_days >= 120:
+    if n >= 20 and span_days >= 120:
         confidence = "high"
+    elif n >= 12 and span_days >= 60:
+        confidence = "medium"
     else:
         confidence = "low"
 
@@ -87,7 +89,7 @@ def forecast_price(points: list[dict], horizon_weeks: int = 6) -> dict:
         "confidence": confidence,
         "current": round(current, 2),
         "projected_mid": round(projected_mid, 2),
-        "projected_low": round(projected_mid - 1.5 * sigma, 2),
+        "projected_low": round(max(projected_mid - 1.5 * sigma, 0), 2),
         "projected_high": round(projected_mid + 1.5 * sigma, 2),
         "direction": direction,
         "change_pct": change_pct,
