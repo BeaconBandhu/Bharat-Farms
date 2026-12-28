@@ -36,9 +36,10 @@ _NATIONAL_DEFAULT = {
 
 
 def priors_for_state(state: str | None) -> dict[str, list[str]]:
-    if not state:
-        return dict(_NATIONAL_DEFAULT)
-    return dict(_PRIORS.get(state.strip().lower(), _NATIONAL_DEFAULT))
+    text = (state or "").lower()
+    # Accept "Mandya, Karnataka" as well as a bare state name.
+    match = next((name for name in _PRIORS if name in text), None)
+    return dict(_PRIORS[match] if match else _NATIONAL_DEFAULT)
 
 
 def likely_crops(state: str | None) -> list[str]:

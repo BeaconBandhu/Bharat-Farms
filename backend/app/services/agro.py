@@ -103,6 +103,7 @@ def soil(polygon_id: str) -> dict | None:
     if "moisture" not in d:
         return None
     return {
+        "source": "Agromonitoring",
         "moisture_m3_m3": round(d.get("moisture", 0), 3),
         "surface_temp_c": round(d.get("t0", _KELVIN) - _KELVIN, 1),
         "temp_10cm_c": round(d.get("t10", _KELVIN) - _KELVIN, 1),

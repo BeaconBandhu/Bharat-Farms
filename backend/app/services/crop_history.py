@@ -6,8 +6,6 @@ so the feature still works with no OpenAI key / no imagery.
 """
 from __future__ import annotations
 
-import json
-
 from ..config import get_settings
 from . import openai_client, region_priors
 
@@ -110,7 +108,7 @@ def infer_crops(
     return {
         "inferred_crops": cleaned,
         "summary_text": str(data.get("summary", fallback["summary_text"]))[:800],
-        "ai_model": _settings.openai_vision_model,
+        "ai_model": _settings.openai_chat_model,
     }
 
 

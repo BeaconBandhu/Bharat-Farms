@@ -53,6 +53,7 @@ class PriceQuote(BaseModel):
     min_price: float | None
     max_price: float | None
     arrival_date: date
+    prev_date: date | None = None
     prev_modal_price: float | None = None
     change_abs: float | None = None
     change_pct: float | None = None
@@ -92,13 +93,15 @@ class NewsOut(BaseModel):
 
 
 # --- voice ---
-class TTSRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=4000)
-    language: str = "hi"
-    voice: str | None = None
+class ChatTurn(BaseModel):
+    who: str = Field(max_length=10)  # "farmer" or "assistant"
+    text: str = Field(max_length=4000)
 
 
 class AssistantRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
+    history: list[ChatTurn] = Field(default=[], max_length=6)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
     language: str = "hi"
     plot_id: int | None = None

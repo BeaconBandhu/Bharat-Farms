@@ -1,6 +1,8 @@
 """Stock-style crop price listing + watchlist."""
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlmodel import Session, select
@@ -11,16 +13,6 @@ from ..schemas import PricePoint, PriceQuote, WatchCreate, WatchOut
 from ..services import prices as price_svc
 
 router = APIRouter(prefix="/api", tags=["prices"])
-
-# Common Agmarknet commodities, for the search box before the DB warms up.
-COMMON_COMMODITIES = [
-    "Wheat", "Rice", "Paddy", "Maize", "Bajra", "Jowar", "Barley",
-    "Soybean", "Groundnut", "Mustard", "Sunflower", "Cotton",
-    "Onion", "Potato", "Tomato", "Garlic", "Ginger", "Green Chilli",
-    "Gram", "Tur", "Moong", "Urad", "Masur", "Bengal Gram",
-    "Sugarcane", "Turmeric", "Coriander", "Cumin", "Banana", "Apple",
-]
-
 
 @router.get("/prices")
 async def get_price(
@@ -38,9 +30,22 @@ async def get_price(
             "commodity": commodity,
             "reason": f"No recent mandi data for '{commodity}'"
             + (f" in {state}" if state else "")
-            + " yet — data.gov.in can be slow; try again shortly.",
+            + ". Try another state, or check again later.",
         }
     return {"available": True, **PriceQuote(**quote).model_dump(mode="json")}
+
+
+@router.get("/prices/near")
+async def price_near(
+    commodity: str = Query(..., min_length=2),
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+    session: Session = Depends(get_session),
+):
+    """Rates at the closest mandis. `available` is false when none reported lately."""
+    await price_svc.ensure_nearby(session, commodity, (lat, lon))
+    near = price_svc.get_nearby(session, commodity, (lat, lon))
+    return {"available": True, **near} if near else {"available": False, "commodity": commodity}
 
 
 @router.get("/prices/{commodity}/history", response_model=list[PricePoint])
@@ -50,7 +55,7 @@ async def price_history(
     days: int = Query(45, ge=7, le=365),
     session: Session = Depends(get_session),
 ):
-    await price_svc.ensure_fresh(session, commodity, state)
+    await price_svc.ensure_history(session, commodity, state)
     return [PricePoint(**p) for p in price_svc.get_history(session, commodity, state, days)]
 
 
@@ -62,11 +67,11 @@ def list_commodities(
     known = session.exec(
         select(CropPriceSnapshot.commodity).distinct()
     ).all()
-    merged = sorted({*COMMON_COMMODITIES, *known})
+    merged = sorted({*price_svc.COMMON_COMMODITIES, *known})
     if q:
         ql = q.lower()
         merged = [c for c in merged if ql in c.lower()]
-    return {"commodities": merged[:50]}
+    return {"commodities": merged[:80]}
 
 
 @router.get("/watchlist", response_model=list[WatchOut])
@@ -80,8 +85,10 @@ async def get_watchlist(
         .order_by(WatchlistItem.created_at.asc())
     ).all()
     out: list[WatchOut] = []
+    await asyncio.gather(
+        *(price_svc.ensure_fresh(session, it.commodity, it.state or None) for it in items)
+    )
     for it in items:
-        await price_svc.ensure_fresh(session, it.commodity, it.state or None)
         quote = price_svc.get_quote(session, it.commodity, it.state or None)
         out.append(
             WatchOut(
@@ -101,7 +108,9 @@ async def add_watch(
     device: Device = Depends(get_device),
     session: Session = Depends(get_session),
 ):
-    commodity = payload.commodity.strip().title()
+    commodity = price_svc.canonical(payload.commodity)
+    if not commodity:
+        raise HTTPException(422, "Enter a crop name.")
     state = payload.state.strip().title()
     existing = session.exec(
         select(WatchlistItem).where(

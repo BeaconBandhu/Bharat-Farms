@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from typing import Any
 
-from openai import OpenAI
+from openai import APIStatusError, BadRequestError, OpenAI, OpenAIError
 
 from ..config import get_settings
 
 _settings = get_settings()
 _client: OpenAI | None = None
+log = logging.getLogger(__name__)
 
 # ISO-639-1 code -> English name, for prompts and the UI language picker.
 LANGUAGE_NAMES: dict[str, str] = {
@@ -39,6 +41,17 @@ class OpenAIUnavailable(RuntimeError):
     """Raised when no API key is configured."""
 
 
+def friendly_error(exc: Exception) -> str:
+    """A message a farmer can act on. Details go to the server log only."""
+    log.warning("OpenAI call failed: %s", exc)
+    status = exc.status_code if isinstance(exc, APIStatusError) else None
+    if status in (401, 403):
+        return "The AI service rejected the site's key. The site owner needs to check OPENAI_API_KEY."
+    if status == 429:
+        return "The AI service is busy or out of credit. Try again in a few minutes."
+    return "The AI service did not respond. Try again in a minute."
+
+
 def language_name(code: str | None) -> str:
     return LANGUAGE_NAMES.get((code or "en").lower(), "English")
 
@@ -50,7 +63,8 @@ def _get_client() -> OpenAI:
     if _client is None:
         _client = OpenAI(
             api_key=_settings.openai_api_key,
-            timeout=_settings.request_timeout_seconds,
+            timeout=max(_settings.request_timeout_seconds, 60),
+            max_retries=1,
         )
     return _client
 
@@ -64,25 +78,21 @@ def transcribe(audio_bytes: bytes, filename: str, language: str | None = None) -
         "model": _settings.openai_stt_model,
         "file": (filename or "audio.webm", audio_bytes),
     }
-    if language:
-        kwargs["language"] = language.lower()
-    resp = client.audio.transcriptions.create(**kwargs)
+    if not language:
+        return _transcript(client.audio.transcriptions.create(**kwargs))
+    try:
+        # gpt-transcribe takes a `languages` list in place of the older `language`.
+        resp = client.audio.transcriptions.create(
+            **kwargs, extra_body={"languages": [language.lower()]}
+        )
+    except BadRequestError:
+        # The API rejects codes it does not support; let it detect the language.
+        resp = client.audio.transcriptions.create(**kwargs)
+    return _transcript(resp)
+
+
+def _transcript(resp: Any) -> str:
     return (getattr(resp, "text", "") or "").strip()
-
-
-def synthesize(text: str, voice: str | None = None, instructions: str | None = None) -> bytes:
-    client = _get_client()
-    kwargs: dict[str, Any] = {
-        "model": _settings.openai_tts_model,
-        "voice": voice or _settings.openai_tts_voice,
-        "input": text,
-        "response_format": "mp3",
-    }
-    if instructions:
-        kwargs["instructions"] = instructions
-    resp = client.audio.speech.create(**kwargs)
-    # Binary response object exposes the raw bytes on `.content`.
-    return resp.content
 
 
 # --------------------------------------------------------------------------- #
@@ -145,10 +155,15 @@ def vision_analyze(
 
 
 def chat_json(prompt: str, *, system: str | None = None, model: str | None = None,
-              images: list[tuple[bytes, str]] | None = None) -> Any:
-    """chat() in JSON mode, parsed. Returns {} on parse failure."""
-    raw = chat(prompt, system=system, json_mode=True, model=model, images=images)
+              images: list[tuple[bytes, str]] | None = None) -> dict:
+    """chat() in JSON mode, parsed. Returns {} on any API or parse failure so
+    callers fall back to their non-AI answer."""
     try:
-        return json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
+        raw = chat(prompt, system=system, json_mode=True, model=model, images=images)
+        data = json.loads(raw)
+    except OpenAIUnavailable:
+        raise
+    except (OpenAIError, json.JSONDecodeError, TypeError) as exc:
+        log.warning("AI JSON call failed: %s", exc)
         return {}
+    return data if isinstance(data, dict) else {}

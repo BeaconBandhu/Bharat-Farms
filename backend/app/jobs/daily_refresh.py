@@ -31,18 +31,17 @@ def _collect_targets(session: Session) -> list[tuple[str, str | None]]:
             if crop:
                 pairs.add((crop, plot_state.get(a.plot_id)))
 
-    return sorted(pairs)
+    return sorted(pairs, key=lambda p: (p[0], p[1] or ""))
 
 
 async def refresh_prices(session: Session, targets: list[tuple[str, str | None]]) -> int:
     total = 0
     for commodity, state in targets:
         try:
-            rows = await price_svc.fetch_agmarknet(commodity=commodity, state=state)
+            added = await price_svc.refresh(session, commodity, state)
         except (price_svc.PricesUnavailable, httpx.HTTPError) as exc:
             print(f"  price fetch failed for {commodity}/{state}: {exc}")
             continue
-        added = price_svc.upsert_snapshots(session, rows)
         total += added
         print(f"  {commodity} / {state or 'India'}: +{added} price rows")
     return total

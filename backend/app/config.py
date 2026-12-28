@@ -16,11 +16,9 @@ class Settings(BaseSettings):
 
     # --- OpenAI ---
     openai_api_key: str = ""
-    openai_stt_model: str = "gpt-4o-transcribe"
-    openai_tts_model: str = "gpt-4o-mini-tts"
-    openai_tts_voice: str = "alloy"
-    openai_vision_model: str = "gpt-4.1"
-    openai_chat_model: str = "gpt-4.1-mini"
+    openai_stt_model: str = "gpt-transcribe"
+    openai_vision_model: str = "gpt-6-luna"
+    openai_chat_model: str = "gpt-6-luna"
 
     # --- External data sources ---
     data_gov_in_api_key: str = ""
@@ -28,6 +26,8 @@ class Settings(BaseSettings):
     # Agromonitoring (agromonitoring.com) needs its OWN key (an OpenWeather key is
     # NOT accepted). Falls back to openweather_api_key only as a best-effort try.
     agro_api_key: str = ""
+    # Crop disease identification (kindwise.com, crop.health product).
+    kindwise_api_key: str = ""
     nominatim_user_agent: str = "BharatFarms/1.0 (you@example.com)"
 
     # --- Infra ---
@@ -42,6 +42,15 @@ class Settings(BaseSettings):
     # Serverless (Vercel): background tasks don't survive the response, so run the
     # plot-analysis pipeline synchronously when the report is first requested.
     inline_analysis: bool = False
+
+    @property
+    def sqlalchemy_url(self) -> str:
+        """Hosted Postgres hands out postgres:// URLs; SQLAlchemy needs a driver."""
+        url = self.database_url.strip()
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url[len(prefix):]
+        return url
 
     @property
     def cors_origins_list(self) -> list[str]:

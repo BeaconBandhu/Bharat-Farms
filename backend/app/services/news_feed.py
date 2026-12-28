@@ -1,11 +1,14 @@
 """Daily regional crop news via Google News RSS + OpenAI impact labelling."""
 from __future__ import annotations
 
+import asyncio
+import html
 import re
 from datetime import datetime, timezone
 
 import feedparser
 import httpx
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from ..config import get_settings
@@ -25,7 +28,7 @@ _KEYWORDS = (
 
 
 def _strip_html(text: str) -> str:
-    return _TAG_RE.sub("", text or "").strip()
+    return " ".join(html.unescape(_TAG_RE.sub("", text or "")).split())
 
 
 def build_query(crop: str, state: str | None) -> str:
@@ -42,7 +45,12 @@ async def fetch_feed(crop: str, state: str | None, limit: int = 12) -> list[dict
     }
     headers = {"User-Agent": "Mozilla/5.0 (compatible; BharatFarms/1.0)"}
     async with httpx.AsyncClient(timeout=_settings.request_timeout_seconds, headers=headers) as client:
-        resp = await client.get(GOOGLE_NEWS_RSS, params=params)
+        for wait in (1, 2.5, None):
+            resp = await client.get(GOOGLE_NEWS_RSS, params=params)
+            # Hosted servers share addresses, so Google sometimes answers "too many".
+            if wait is None or resp.status_code not in (429, 500, 502, 503):
+                break
+            await asyncio.sleep(wait)
         resp.raise_for_status()
         body = resp.content
 
@@ -100,9 +108,9 @@ def classify_impact(items: list[dict], crop: str, state: str | None) -> list[dic
         data = {}
 
     labels = {
-        int(row["index"]): row
+        row["index"]: row
         for row in (data.get("items") or [])
-        if isinstance(row, dict) and "index" in row
+        if isinstance(row, dict) and isinstance(row.get("index"), int)
     }
     out: list[dict] = []
     for idx in range(len(items)):
@@ -115,15 +123,20 @@ def classify_impact(items: list[dict], crop: str, state: str | None) -> list[dic
 
 
 def refresh_for_crop(session: Session, crop: str, state: str | None, items: list[dict]) -> int:
-    """Persist fetched+labelled items. Returns count of new rows."""
+    """Persist new items with impact labels. Returns count of new rows."""
+    known = set(
+        session.exec(
+            select(NewsItem.url).where(
+                NewsItem.crop == crop, NewsItem.url.in_([it["url"] for it in items])
+            )
+        ).all()
+    )
+    # Label only what is new, so repeat refreshes cost nothing.
+    fresh = {it["url"]: it for it in items if it["url"] not in known}
+    items = list(fresh.values())
     labels = classify_impact(items, crop, state)
     inserted = 0
     for it, label in zip(items, labels):
-        exists = session.exec(
-            select(NewsItem.id).where(NewsItem.url == it["url"], NewsItem.crop == crop)
-        ).first()
-        if exists:
-            continue
         session.add(
             NewsItem(
                 region_state=state or "",
@@ -139,5 +152,9 @@ def refresh_for_crop(session: Session, crop: str, state: str | None, items: list
         )
         inserted += 1
     if inserted:
-        session.commit()
+        try:
+            session.commit()
+        except IntegrityError:  # another request stored the same headlines first
+            session.rollback()
+            return 0
     return inserted
