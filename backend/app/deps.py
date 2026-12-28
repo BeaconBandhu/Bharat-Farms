@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from fastapi import Depends, Header
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from .db import get_session
@@ -21,6 +22,12 @@ def get_device(
     if device is None:
         device = Device(id=device_id)
         session.add(device)
-        session.commit()
+        try:
+            session.commit()
+        except IntegrityError:
+            # A new visitor's page sends several requests at once, and another
+            # one registered the device first.
+            session.rollback()
+            device = session.get(Device, device_id)
         session.refresh(device)
     return device
