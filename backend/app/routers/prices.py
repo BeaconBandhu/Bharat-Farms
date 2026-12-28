@@ -35,6 +35,19 @@ async def get_price(
     return {"available": True, **PriceQuote(**quote).model_dump(mode="json")}
 
 
+@router.get("/prices/near")
+async def price_near(
+    commodity: str = Query(..., min_length=2),
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+    session: Session = Depends(get_session),
+):
+    """Rates at the closest mandis. `available` is false when none reported lately."""
+    await price_svc.ensure_nearby(session, commodity, (lat, lon))
+    near = price_svc.get_nearby(session, commodity, (lat, lon))
+    return {"available": True, **near} if near else {"available": False, "commodity": commodity}
+
+
 @router.get("/prices/{commodity}/history", response_model=list[PricePoint])
 async def price_history(
     commodity: str,

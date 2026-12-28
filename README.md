@@ -94,6 +94,7 @@ Open <http://127.0.0.1:8000>.
 | `DATA_GOV_IN_API_KEY` | <https://www.data.gov.in> → My Account | day-on-day change, 13-week trends and price outlook; the shared sample key is rate-limited to 10 rows |
 | `OPENWEATHER_API_KEY` | <https://openweathermap.org/api> | OpenWeather forecasts (Open-Meteo is used without it) |
 | `AGRO_API_KEY` | <https://agromonitoring.com> | measured soil and rain per field, backup NDVI (Open-Meteo soil and rain are used without it) |
+| `KINDWISE_API_KEY` | <https://admin.kindwise.com/signup> (crop.health) | specialist disease identification in the plant check; one credit per photo, OpenAI alone is used without it |
 | `CRON_SECRET` | any long random string | restricts the daily refresh to Vercel's scheduler |
 
 `OPENAI_VISION_MODEL`, `OPENAI_CHAT_MODEL` and `OPENAI_STT_MODEL` can be overridden.
@@ -170,6 +171,7 @@ vercel deploy --prod
 | `POST /api/plots/{id}/reanalyze` | re-run the analysis pipeline |
 | `GET /api/plots/{id}/analysis` | satellite thumbnails, NDVI series, inferred crops, price outlook |
 | `GET /api/prices?commodity=&state=` | latest mandi quote + day change |
+| `GET /api/prices/near?commodity=&lat=&lon=` | latest rates at the closest mandis |
 | `GET /api/prices/{commodity}/history?state=&days=` | modal-price series |
 | `GET/POST/DELETE /api/watchlist` | device-scoped watchlist |
 | `GET /api/news?crop=&state=&impact=` · `POST /api/news/refresh` | regional news feed |

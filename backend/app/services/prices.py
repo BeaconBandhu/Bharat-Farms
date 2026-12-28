@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import statistics
 from datetime import date, datetime, timedelta, timezone
 
@@ -20,6 +21,7 @@ from sqlmodel import Session, select
 
 from ..config import get_settings
 from ..models import CropPriceSnapshot
+from .district_points import POINTS
 
 _settings = get_settings()
 
@@ -71,7 +73,10 @@ _SYNONYMS = {
     "chilli": "Green Chilli", "corn": "Maize", "haldi": "Turmeric",
     "rice (boro)": "Rice", "rice (sali)": "Rice",
 }
-_OFFICIAL_STATE = {"Chhattisgarh": "Chattisgarh", "Jammu And Kashmir": "Jammu and Kashmir"}
+_OFFICIAL_STATE = {
+    "Chhattisgarh": "Chattisgarh", "Jammu And Kashmir": "Jammu and Kashmir",
+    "Kerala": "Keralam", "Delhi": "NCT of Delhi", "Puducherry": "Pondicherry",
+}
 _FROM_OFFICIAL_STATE = {v.lower(): k for k, v in _OFFICIAL_STATE.items()}
 
 
@@ -399,6 +404,82 @@ def get_quote(session: Session, commodity: str, state: str | None) -> dict | Non
         "prev_modal_price": prev_modal,
         "change_abs": change_abs,
         "change_pct": change_pct,
+    }
+
+
+# --- nearest mandis -------------------------------------------------------
+_NEAR_MAX_KM = 150
+_NEAR_MANDIS = 5
+
+
+def _km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
+    h = (
+        math.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    )
+    return 12742 * math.asin(math.sqrt(h))
+
+
+def district_point(place: str) -> tuple[float, float] | None:
+    """Coordinates when `place` is a district Agmarknet reports from."""
+    low = place.strip().lower()
+    return next((p for (_, d), p in POINTS.items() if d.lower() == low), None)
+
+
+async def ensure_nearby(session: Session, commodity: str, here: tuple[float, float]) -> None:
+    """Fresh prices for the state(s) around a location, including across a border."""
+    closest = sorted((_km(here, p), state) for (state, _), p in POINTS.items())[:6]
+    states = list(dict.fromkeys(s for km, s in closest if km <= _NEAR_MAX_KM))[:2]
+    await asyncio.gather(*(ensure_fresh(session, commodity, s) for s in states))
+
+
+def get_nearby(session: Session, commodity: str, here: tuple[float, float]) -> dict | None:
+    """The latest rate at each of the closest mandis, and the middle of them.
+
+    Closeness is judged by the mandi's district headquarters. That ranks mandis
+    well but is not the distance to the mandi itself, so none is reported."""
+    latest: dict[tuple[str, str], CropPriceSnapshot] = {}
+    recent = date.today() - timedelta(days=5)
+    for row in _rows_for(session, commodity, None):  # newest first
+        if row.arrival_date < recent:
+            break
+        latest.setdefault((row.state, row.market), row)
+    found = sorted(
+        (
+            (_km(here, POINTS[(r.state, r.district)]), r)
+            for r in latest.values()
+            if (r.state, r.district) in POINTS
+        ),
+        key=lambda pair: (pair[0], pair[1].market),
+    )
+    found = [(km, r) for km, r in found if km <= _NEAR_MAX_KM]
+    if not found:
+        return None
+    reach = found[min(_NEAR_MANDIS, len(found)) - 1][0]
+    found = [(km, r) for km, r in found if km <= reach]  # whole districts, no arbitrary cut
+    rates = [r.modal_price for _, r in found]
+    count = len(found)
+    return {
+        "commodity": found[0][1].commodity,
+        "variety": "",
+        "state": "Near you",
+        "district": "",
+        "market": f"{count} mandi" + ("" if count == 1 else "s") + " near you",
+        "modal_price": round(statistics.median(rates), 2),
+        "min_price": min(rates),
+        "max_price": max(rates),
+        "arrival_date": max(r.arrival_date for _, r in found),
+        "mandis": [
+            {
+                "market": r.market,
+                "district": r.district,
+                "state": r.state,
+                "modal_price": r.modal_price,
+                "arrival_date": r.arrival_date,
+            }
+            for _, r in found[:8]
+        ],
     }
 
 

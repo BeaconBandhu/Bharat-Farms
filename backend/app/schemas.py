@@ -101,5 +101,7 @@ class ChatTurn(BaseModel):
 class AssistantRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     history: list[ChatTurn] = Field(default=[], max_length=6)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
     language: str = "hi"
     plot_id: int | None = None

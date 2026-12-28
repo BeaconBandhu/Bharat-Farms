@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     # Agromonitoring (agromonitoring.com) needs its OWN key (an OpenWeather key is
     # NOT accepted). Falls back to openweather_api_key only as a best-effort try.
     agro_api_key: str = ""
+    # Crop disease identification (kindwise.com, crop.health product).
+    kindwise_api_key: str = ""
     nominatim_user_agent: str = "BharatFarms/1.0 (you@example.com)"
 
     # --- Infra ---

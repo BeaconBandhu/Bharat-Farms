@@ -168,6 +168,7 @@
       return d;
     }
 
+    var askedPlace = false; // ask for the location once per page at most
     var talk = []; // recent turns, so follow-up questions make sense
 
     async function ask(text) {
@@ -177,10 +178,27 @@
       input.value = "";
       var wait = say("Thinking…");
       try {
-        var r = await BF.api.post("/api/voice/assistant", {
-          message: text, language: lang.value, plot_id: BF.currentPlotId || null, history: talk,
-        });
+        var send = function (here) {
+          return BF.api.post("/api/voice/assistant", {
+            message: text, language: lang.value, plot_id: BF.currentPlotId || null, history: talk,
+            lat: here ? here.lat : null, lon: here ? here.lon : null,
+          });
+        };
+        var r = await send(await BF.hereNow());
         wait.textContent = r.reply;
+        if (r.needs_location && !askedPlace) {
+          askedPlace = true;
+          var note = say("Allow your location to get the price at mandis near you.");
+          try {
+            var here = await BF.locate();
+            note.textContent = "Checking the mandis near you…";
+            r = await send(here);
+            wait.textContent = r.reply;
+            note.remove();
+          } catch (e) {
+            note.textContent = "That is the all-India price. For your local price, name your town in the question, for example “onion price near Nashik”.";
+          }
+        }
         talk = talk.concat({ who: "farmer", text: text }, { who: "assistant", text: r.reply.slice(0, 4000) }).slice(-6);
         BF.speak(r.reply, r.language, true);
       } catch (e) {

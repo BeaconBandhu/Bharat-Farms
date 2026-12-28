@@ -92,6 +92,29 @@ def test_state_lookups_do_not_pass_as_all_india():
         assert (quote["arrival_date"], quote["modal_price"]) == (old, 100)
 
 
+def test_nearest_mandis_beat_far_ones():
+    def at(market, district, price, state="Punjab", day=TODAY):
+        return {**_row("Nearcrop", market, day, price, state), "district": district}
+
+    ludhiana = (30.90, 75.85)
+    with Session(engine) as s:
+        prices.upsert_snapshots(s, [
+            at("L1", "Ludhiana", 1000), at("L2", "Ludhiana", 1100),
+            at("L2", "Ludhiana", 5, day=TODAY - timedelta(days=1)),  # superseded
+            at("Old", "Ludhiana", 9, day=TODAY - timedelta(days=30)),
+            at("Far", "Chennai", 9000, "Tamil Nadu")])
+        near = prices.get_nearby(s, "Nearcrop", ludhiana)
+        assert near["modal_price"] == 1050 and [m["market"] for m in near["mandis"]] == ["L1", "L2"]
+        assert prices.get_nearby(s, "Nearcrop", (0, 0)) is None
+
+
+def test_renamed_states_reach_the_right_records():
+    rec = {"Commodity": "Onion", "State": "NCT of Delhi", "District": "Delhi", "Market": "Azadpur",
+           "Arrival_Date": "27/12/2026", "Modal_Price": 1500}
+    assert prices.normalize_record(rec)["state"] == "Delhi"
+    assert prices.normalize_record({**rec, "State": "Keralam"})["state"] == "Kerala"
+
+
 def test_slow_history_does_not_hold_up_the_page(monkeypatch):
     async def fetch(_c, crop, _state, _limit, on=None):
         if on:
@@ -271,8 +294,52 @@ def test_assistant_looks_up_the_crop_it_is_asked_about(client, monkeypatch):
     r = client.post("/api/voice/assistant", json={
         "message": "bhav?", "language": "en", "history": [{"who": "farmer", "text": "earlier words"}]})
     assert r.json()["language"] == "hi" and "Answer in Hindi" in prompts[0][1]
-    assert fetched == [("Askcrop", None), ("Askcrop", "Punjab")]
+    assert fetched == [("Askcrop", "Punjab")]
     assert "Rs 3750 per quintal" in prompts[0][0] and "earlier words" in prompts[0][0]
+
+
+def test_assistant_uses_location_and_asks_when_missing(client, monkeypatch):
+    prompts = []
+
+    async def fresh(*_a):
+        return None
+
+    monkeypatch.setattr(openai_client, "chat_json", lambda *a, **k: {"price_crops": ["Loccrop"], "language": "en"})
+    monkeypatch.setattr(openai_client, "chat", lambda p, **k: prompts.append(p) or "ok")
+    monkeypatch.setattr(prices, "ensure_fresh", fresh)
+    with Session(engine) as s:
+        prices.upsert_snapshots(s, [{**_row("Loccrop", "Khanna", TODAY, 1234), "district": "Ludhiana"}])
+    body, me = {"message": "price?"}, {"X-Device-Id": "no-plots"}
+    assert client.post("/api/voice/assistant", json=body, headers=me).json()["needs_location"] is True
+    r = client.post("/api/voice/assistant", json={**body, "lat": 30.9, "lon": 75.85}, headers=me)
+    assert r.json()["needs_location"] is False
+    assert "Khanna (Ludhiana district) Rs 1234" in prompts[-1]
+
+
+def test_specialist_result_guides_the_plant_check(client, fake_openai, monkeypatch):
+    from app.services import kindwise
+    answer = {"result": {"is_plant": {"binary": True}, "disease": {"suggestions": [
+        {"name": "late blight", "scientific_name": "P. infestans", "probability": 0.9,
+         "details": {"treatment": {"prevention": ["Remove infected leaves"]}}}]}}}
+    state = {"code": 201}
+    real = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda q: httpx.Response(state["code"], json=answer, request=q))
+    monkeypatch.setattr(kindwise.httpx, "AsyncClient", lambda **kw: real(transport=transport, **kw))
+    monkeypatch.setattr(kindwise._settings, "kindwise_api_key", "k")
+
+    def check():
+        return client.post("/api/health/diagnose", files={"file": ("a.jpg", b"img", "image/jpeg")}, data={"language": "hi"})
+
+    assert check().json() == {"diagnosis": "answer", "language": "hi", "checked_by": "Kindwise"}
+    assert "late blight" in fake_openai[-1].content.decode()
+    state["code"] = 429  # out of credits: the general model carries on alone
+    assert check().json()["checked_by"] == "" and check().status_code == 200
+    state["code"] = 201
+    monkeypatch.setattr(openai_client._settings, "openai_api_key", "")
+    alone = check().json()
+    assert alone["language"] == "en" and "late blight (90% likely)" in alone["diagnosis"]
+    answer["result"]["is_plant"]["binary"] = False
+    assert check().status_code == 422
 
 
 def test_ai_failures_are_friendly_and_fall_back(client, fake_openai):

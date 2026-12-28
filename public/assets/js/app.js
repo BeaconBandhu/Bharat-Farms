@@ -21,13 +21,37 @@
     sel.value = BF.store.get("state") || "";
     sel.addEventListener("change", function () { BF.store.set("state", sel.value); });
   };
+  // The visitor's position, asked for only when they want local prices. It is
+  // rounded to about 1 km and kept on this device.
+  BF.here = function () { return BF.store.get("here"); };
+  BF.locate = function () {
+    return new Promise(function (done, fail) {
+      if (!navigator.geolocation) return fail(new Error("This device cannot share its location."));
+      navigator.geolocation.getCurrentPosition(function (p) {
+        var at = { lat: +p.coords.latitude.toFixed(2), lon: +p.coords.longitude.toFixed(2), at: Date.now() };
+        BF.store.set("here", at);
+        done(at);
+      }, function (e) {
+        fail(new Error(e.code === 1 ? "Location is blocked. Allow it in your browser settings for this site." : "Your location could not be found. Try again outdoors or with GPS on."));
+      }, { timeout: 15000, maximumAge: 6e5 });
+    });
+  };
+  // People travel: refresh an old position, without a prompt, if still allowed.
+  BF.hereNow = async function () {
+    var h = BF.here();
+    if (!h || Date.now() - h.at < 36e5) return h;
+    try {
+      if ((await navigator.permissions.query({ name: "geolocation" })).state === "granted") return await BF.locate();
+    } catch (e) {}
+    return h;
+  };
   BF.busy = function (el, text) { el.innerHTML = '<p class="busy muted" role="status">' + BF.esc(text) + "</p>"; };
   BF.fail = function (el, text) { el.innerHTML = '<p class="error" role="alert">' + BF.esc(text) + "</p>"; };
 
   // Show a notice on pages that need the AI key when the site has none.
-  BF.needsAI = function (el, text) {
+  BF.needsAI = function (el, text, feature) {
     BF.status.then(function (s) {
-      if (s.openai === false) el.innerHTML = '<p class="notice">' + BF.esc(text) + "</p>";
+      if (s[feature || "openai"] === false) el.innerHTML = '<p class="notice">' + BF.esc(text) + "</p>";
     });
   };
 

@@ -2,7 +2,7 @@
   var $ = function (x) { return document.getElementById(x); };
   var photo = null, out = $("out");
   BF.fillLangs($("lang"));
-  BF.needsAI($("ai-note"), "Plant check is not switched on for this site yet. The site owner needs to add an OpenAI key.");
+  BF.needsAI($("ai-note"), "Plant check is not switched on for this site yet. The site owner needs to add an OpenAI or Kindwise key.", "plant_check");
 
   // Phone photos are often over the 4.5 MB upload limit, so shrink them first.
   function shrink(file) {
@@ -44,10 +44,10 @@
     BF.busy(out, "Looking at your photo. This takes about 20 seconds.");
     try {
       var r = await BF.api.postForm("/api/health/diagnose", fd);
-      out.innerHTML = '<h2>What we found</h2><div id="answer" style="white-space:pre-wrap;max-width:70ch"></div><button id="speak" class="btn btn-outline-success mt-3">Read aloud</button>';
+      out.innerHTML = '<h2>What we found</h2><div id="answer" style="white-space:pre-wrap;max-width:70ch"></div>' + (r.checked_by ? '<p class="muted mt-3 mb-0">Problem identified by ' + BF.esc(r.checked_by) + " crop.health</p>" : "") + '<button id="speak" class="btn btn-outline-success mt-3">Read aloud</button>';
       $("answer").textContent = r.diagnosis;
-      $("answer").lang = lang;
-      $("speak").addEventListener("click", function () { BF.speak(r.diagnosis, lang); });
+      $("answer").lang = r.language;
+      $("speak").addEventListener("click", function () { BF.speak(r.diagnosis, r.language); });
     } catch (err) {
       BF.fail(out, err.status === 503 ? "Plant check is not switched on for this site yet." : err.message);
     }
